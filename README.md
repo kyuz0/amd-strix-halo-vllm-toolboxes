@@ -16,6 +16,8 @@ ai-toolbox-cockpit
 
 The repository's [`refresh_toolbox.sh`](refresh_toolbox.sh) remains available for manual Toolbx refreshes. The Cockpit is recommended for normal installation and updates.
 
+For experimental two-node DeepSeek over two USB4 cables, use the separate [published vLLM-AMD toolbox and Cockpit guide](docs/VLLM_AMD_USB4.md).
+
 ## Available image channels
 
 | Image | Purpose |

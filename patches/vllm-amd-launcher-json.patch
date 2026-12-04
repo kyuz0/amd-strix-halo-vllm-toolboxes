@@ -1,0 +1,9 @@
+--- a/docker/entrypoint.py
++++ b/docker/entrypoint.py
+@@ -24,0 +25 @@
++import json
+@@ -295 +296,3 @@
+-        vllm_args += ["--speculative-config", prof["spec_template"].format(draft=draft_path)]
++        spec_config = json.loads(prof["spec_template"])
++        spec_config["model"] = draft_path
++        vllm_args += ["--speculative-config", json.dumps(spec_config, separators=(",", ":"))]
