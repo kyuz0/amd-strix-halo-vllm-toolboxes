@@ -4,9 +4,18 @@ This experimental recipe serves DeepSeek V4.1 Flash1017 on two gfx1151 Gorgon sy
 
 ## Host requirements
 
-Use two USB4 cables with the custom Thunderbolt stream driver already installed and qualified. Each node needs four accessible stream character devices (`/dev/tbstream0` through `/dev/tbstream3`) and its corresponding USB4 layout JSON, plus a reachable Ethernet control interface. The qualified driver installation provides `/run/usb4stream-layout.json`; select the local file on each node. Its two physical links must refer to corresponding cables in the same order at both ends, even when numeric device names differ. The tested kernel was Linux 7.4-rc5 with the reviewed stream-driver port; ordinary USB networking alone does not provide this transport. Host kernel/module installation is separate from this image. See the pinned engine's [USB4 documentation and setup scripts](https://github.com/charlie12345/vLLM-AMD/tree/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d/scripts).
+Use two USB4 cables and Linux's `thunderbolt_stream` driver, with four accessible stream character devices and a reachable Ethernet control interface. The pinned engine documents mainline support with `CONFIG_USB4_STREAM` and `CONFIG_USB4_CONFIGFS`; qualification here used Linux7.4-rc5 with the reviewed custom driver port. Ordinary USB networking does not supply this stream transport. Follow the [engine's pinned host setup guide](https://github.com/charlie12345/vLLM-AMD/blob/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d/README.md#L342-L349) for kernel/configfs setup.
 
-Podman must be able to use `/dev/kfd`, `/dev/dri`, all four stream devices, host networking and host IPC. The Cockpit server uses read-only prepared-model mounts and a separate writable runtime cache. Build on the intended gfx1151 hosts with sufficient temporary space for compiler layers; model storage is separate.
+Generate the local layout on each node using the existing public read-only helper, as the account that runs Cockpit:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hyukudan/strix-halo-usb4-driver/d5de947cb405d30db65f810c9248d825c1bcedc6/tools/lab/usb4stream_describe.py -o "$HOME/usb4stream_describe.py"
+python3 "$HOME/usb4stream_describe.py" --output "$HOME/usb4-layout.json" --summary
+```
+
+Select that node's `~/usb4-layout.json` in Cockpit. An existing matching `/run/usb4stream-layout.json` is also accepted. The report must show two openable streams on each of two links; it reports the reason if device access or HopID allocation is missing. Each node keeps its own device mapping; the engine's handshake remaps crossed cables.
+
+Podman must be able to use `/dev/kfd`, `/dev/dri`, all four selected stream devices, host networking and host IPC. The Cockpit server uses read-only prepared-model mounts and a separate writable runtime cache. Kernel/module setup is separate from the pulled image.
 
 ## Install the published toolbox
 
