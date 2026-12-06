@@ -1,6 +1,6 @@
 # vLLM-AMD over two USB4 cables
 
-This experimental recipe serves DeepSeek V4.1 Flash1017 and full GLM5.3 REAP25 on two gfx1151 Gorgon systems with 192 GB unified memory each. It uses the [vLLM-AMD plugin](https://github.com/charlie12345/vLLM-AMD/tree/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d), native safetensors and dual-USB4 tensor parallelism. AI Toolbox Cockpit provides model-specific acquisition, per-node preparation and baseline/DSpark controls.
+This experimental recipe serves DeepSeek V4.1 Flash1017, full GLM5.3 REAP25 and Qwen3.8 Flash Next FP8 on two gfx1151 Gorgon systems with 192 GB unified memory each. It uses the [vLLM-AMD plugin](https://github.com/charlie12345/vLLM-AMD/tree/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d), native safetensors and dual-USB4 tensor parallelism. AI Toolbox Cockpit provides model-specific acquisition, per-node preparation and baseline, DSpark and MTP controls.
 
 ## Host requirements
 
@@ -59,6 +59,14 @@ Engram tables retain the stock row264 FP8-E4M3 data and E8M0 scales; inference w
 
 REAP uses its native MLX 4-bit/group64 weights and the matching BF16 drafter. It does not use DeepSeek's Engram tables.
 
+## Prepare Qwen3.8 Flash Next FP8 in Cockpit
+
+1. In **Models → Inference engine → vLLM-AMD USB4**, select **Qwen3.8 Flash Next FP8**. The native checkpoint is pinned to `Qwen/Qwen3.8-Flash-Next-FP8@7fb48d708ca6cd8eeed8f4db0433be18af96984f`.
+2. Choose **API node** or **Worker** on the corresponding machine. With the default placement, the API node stores all 131 native weight shards, approximately 185.52 GB. The worker downloads the ten runtime metadata files and receives its weights over USB4 during loading. An optional shard-placement JSON can distribute the original files between the nodes.
+3. Choose separate **Original snapshot directory** and **Prepared checkpoint directory** on the same filesystem, then use **Download / Repair** and **Prepare checkpoint** on each node. Preparation preserves the original config/tokenizer/index, hardlinks locally stored shards and creates the peer references.
+
+The checkpoint includes the vision encoder, PLE tables and embedded MTP weights. Keep all indexed shards; this model does not need a separate drafter or projector download.
+
 ## Launch the pair
 
 On each node, select **Server Mode → Inference engine → vLLM-AMD USB4**, its pulled image and that node's prepared checkpoint. Set **Node role**, the same **Coordinator address** and **Control port**, each node's **Local address**, **Control interface**, and its **USB4 layout file**. Use a persistent local **Runtime cache directory**.
@@ -70,3 +78,11 @@ The tested pair completed actual 262,080-input + 64-output capacity checks in bo
 For full REAP25, select its prepared main checkpoint on each node. Its profile defaults to 65,536 context tokens, two **Concurrent requests**, 7.3125 GiB KV cache per rank, 4,096 batched tokens and **Speculative decoding → DSpark** with eight **Draft tokens**. The separate **Drafter directory** is filled from the Models download; an explicit directory remains editable. Choose **Disabled** for baseline decoding. Both modes retain BF16 KV, sparse MLA attention and the model's `glm47` parsers.
 
 Both REAP modes completed actual 65,280-input + 256-output capacity checks in the published image. REAP's published larger context is separate from this 65,536-window recipe. The 65,536-history speed point plus a new 2,048-token turn and 256-token output exceeds that window; the measured fitting curve ends at 57,344 history tokens. Speed tests use C1 with two repeats; a two-request server limit does not establish two simultaneous full-window requests. Context length remains editable.
+
+For Qwen3.8 Flash Next, select its prepared checkpoint and **Speculative decoding → MTP** with five **Draft tokens**, or **Disabled** for baseline. Cockpit opens with a 262,144-token context, two **Concurrent requests**, 16 GiB KV per rank and 4,096 batched tokens. Both decoding modes completed a cold 261,888-input + 256-output capacity request, with one active client. The source speed recipe uses 131,072 context tokens; enter that value to reproduce the measured curves. **Images per request** defaults to 32; set it to 0 for text-only input. Video input is disabled by the source recipe.
+
+To reproduce the concurrent-client configuration, set **Concurrent requests → 8** on both nodes and **Advanced → Report cache usage → Enabled**, retaining the 131,072-token benchmark context, KV allocation and draft count. Cache reporting adds cached-token counts to each API response. The benchmark clients use four or eight independent requests; the server limit remains eight for both curves.
+
+The fixed-input benchmark uses the model's native thinking defaults and T1 / top-p0.95 / top-k20 / min-p0. Each request adds 2,048 tokens and generates 256, across nine history targets through 65,536 with two repeats. Per-request cache counts include any history suffix that the native cache must recompute.
+
+Both Qwen decoding modes also passed an image-only request through the published image. This demonstrates single-image input; the configured 32-image allowance is not a measurement of 32 simultaneous images. Context and image limits remain editable.
