@@ -1,6 +1,6 @@
 # vLLM-AMD over two USB4 cables
 
-This experimental recipe serves DeepSeek V4.1 Flash1017 on two gfx1151 Gorgon systems with 192 GB unified memory each. It uses the [vLLM-AMD plugin](https://github.com/charlie12345/vLLM-AMD/tree/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d), native MXFP4/MXFP8 safetensors and adaptive DSpark with four draft tokens. AI Toolbox Cockpit provides the per-node checkpoint preparation, pinned Engram downloads and server controls.
+This experimental recipe serves DeepSeek V4.1 Flash1017 and full GLM5.3 REAP25 on two gfx1151 Gorgon systems with 192 GB unified memory each. It uses the [vLLM-AMD plugin](https://github.com/charlie12345/vLLM-AMD/tree/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d), native safetensors and dual-USB4 tensor parallelism. AI Toolbox Cockpit provides model-specific acquisition, per-node preparation and baseline/DSpark controls.
 
 ## Host requirements
 
@@ -33,7 +33,7 @@ In Cockpit **Toolboxes**, select **vLLM-AMD USB4** and pull its published image 
 
 ROCm/Torch are experimental nightlies. The image is built from the pinned plugin, JSON-launcher patch and `Dockerfile.vllm-amd`; compiler/runtime inventories are retained inside `/opt/provenance`. The optional `scripts/build-vllm-amd.sh` is a maintainer helper for inspecting the source-build path.
 
-## Prepare models in Cockpit
+## Prepare DeepSeek in Cockpit
 
 Install or upgrade the normal Cockpit on each node:
 
@@ -50,10 +50,23 @@ pipx upgrade ai-toolbox-cockpit
 
 Engram tables retain the stock row264 FP8-E4M3 data and E8M0 scales; inference weights remain native safetensors. The approximately 202.76 GB total Engram disk footprint is used through the engine's deferred NVMe path and is not an additional fully resident RAM allocation.
 
+## Prepare full GLM5.3 REAP25 in Cockpit
+
+1. In **Models → Inference engine → vLLM-AMD USB4**, select **GLM5.3 REAP25 MLX 4-bit**. The main checkpoint is pinned to `pipenetwork/GLM-5.3-REAP25-MLX-4bit@7b0dbffaba27d46d7ce8d3b1d83fbeefe98da6a9`.
+2. Choose **API node** or **Worker** on the corresponding machine. Leave **Shard placement file** empty to use the tested six-API-shard / 24-worker-shard split. Both nodes need the same placement definition if overriding it. The complete main snapshot is approximately 316.64 GB across the pair, with small metadata files present on both nodes.
+3. Choose separate **Original snapshot directory** and **Prepared checkpoint directory** on the same filesystem. Use **Download / Repair**, then **Prepare checkpoint** on each node. Preparation reuses the original native weight files through hardlinks, adds the documented `quantization_config.quant_method=strix_mlx4` to a separate config and creates the peer references. Original config and weights remain intact.
+4. Select **GLM5.3 REAP25 DSpark drafter (BF16)** in Models and use **Download / Repair** on both nodes. This separate bundle pins `RedHatAI/GLM-5.3-speculator.dspark@2c78becf7a5fd2128fb74284c850dc0ef2ce46ef` and needs approximately 2.50 GB per node. It contains one unindexed `model.safetensors`, `config.json` and `config.py`; no separate drafter tokenizer is needed.
+
+REAP uses its native MLX 4-bit/group64 weights and the matching BF16 drafter. It does not use DeepSeek's Engram tables.
+
 ## Launch the pair
 
-On each node, select **Server Mode → Inference engine → vLLM-AMD USB4**, its locally built image and that node's prepared checkpoint. Set **Node role**, the same **Coordinator address** and **Control port**, each node's **Local address**, **Control interface**, and its **USB4 layout file**. Use a persistent local **Runtime cache directory**.
+On each node, select **Server Mode → Inference engine → vLLM-AMD USB4**, its pulled image and that node's prepared checkpoint. Set **Node role**, the same **Coordinator address** and **Control port**, each node's **Local address**, **Control interface**, and its **USB4 layout file**. Use a persistent local **Runtime cache directory**.
 
 The DeepSeek profile defaults to 262,144 context tokens, two **Concurrent requests**, 2 GiB KV cache per rank, and **Speculative decoding → DSpark** with four **Draft tokens**. Context remains editable. Choose **Disabled** for baseline decoding. The API bind address/port apply to the API node; use that address for clients after both nodes are ready. Keep both node launches running.
 
 The tested pair completed actual 262,080-input + 64-output capacity checks in both modes. C1 speed curves covered nine history depths through 65,536 with 2,048 new input and 256 generated tokens; the server's two-request limit is not a C2 capacity measurement. The model owner's larger published context has not been qualified by this recipe.
+
+For full REAP25, select its prepared main checkpoint on each node. Its profile defaults to 65,536 context tokens, two **Concurrent requests**, 7.3125 GiB KV cache per rank, 4,096 batched tokens and **Speculative decoding → DSpark** with eight **Draft tokens**. The separate **Drafter directory** is filled from the Models download; an explicit directory remains editable. Choose **Disabled** for baseline decoding. Both modes retain BF16 KV, sparse MLA attention and the model's `glm47` parsers.
+
+Both REAP modes completed actual 65,280-input + 256-output capacity checks in the published image. REAP's published larger context is separate from this 65,536-window recipe. The 65,536-history speed point plus a new 2,048-token turn and 256-token output exceeds that window; the measured fitting curve ends at 57,344 history tokens. Speed tests use C1 with two repeats; a two-request server limit does not establish two simultaneous full-window requests. Context length remains editable.
