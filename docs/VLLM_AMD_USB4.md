@@ -1,6 +1,6 @@
 # vLLM-AMD over two USB4 cables
 
-This experimental recipe serves DeepSeek V4.1 Flash1017, full GLM5.3 REAP25 and Qwen3.8 Flash Next FP8 on two gfx1151 Gorgon systems with 192 GB unified memory each. It uses the [vLLM-AMD plugin](https://github.com/charlie12345/vLLM-AMD/tree/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d), native safetensors and dual-USB4 tensor parallelism. AI Toolbox Cockpit provides model-specific acquisition, per-node preparation and baseline, DSpark and MTP controls.
+This experimental recipe serves DeepSeek V4.1 Flash1017, full GLM5.3 REAP25, Qwen3.8 Flash Next FP8 and GLM5.3 Flash NVFP4 on two gfx1151 Gorgon systems with 192 GB unified memory each. It uses the [vLLM-AMD plugin](https://github.com/charlie12345/vLLM-AMD/tree/631bf2a37e61f30b8865b9f3ba1ac933370c8e0d), native safetensors and dual-USB4 tensor parallelism. AI Toolbox Cockpit provides model-specific acquisition, per-node preparation and baseline, DSpark and MTP controls.
 
 ## Host requirements
 
@@ -67,6 +67,14 @@ REAP uses its native MLX 4-bit/group64 weights and the matching BF16 drafter. It
 
 The checkpoint includes the vision encoder, PLE tables and embedded MTP weights. Keep all indexed shards; this model does not need a separate drafter or projector download.
 
+## Prepare GLM5.3 Flash NVFP4 in Cockpit
+
+1. In **Models → Inference engine → vLLM-AMD USB4**, select **GLM5.3 Flash NVFP4**. The native checkpoint is pinned to `RedHatAI/GLM-5.3-Flash-NVFP4@6550832d4233ac6159a42a851768349096d8f1ff`.
+2. Choose **API node** or **Worker** on the corresponding machine. Default placement stores all eleven native safetensors files on the API node: ten target files plus the indexed `model_mtp.safetensors`. The complete original snapshot is 197,881,159,788 bytes. The worker needs runtime metadata and receives its weight data over USB4 during loading.
+3. Choose separate **Original snapshot directory** and **Prepared checkpoint directory** on the same filesystem. Use **Download / Repair**, then **Prepare checkpoint** on each node. Preparation hardlinks local weight files and creates native peer references; it preserves the original checkpoint index and all MTP entries.
+
+This checkpoint uses native NVFP4 target weights and its built-in FP8 MTP head. No separate drafter download is needed.
+
 ## Launch the pair
 
 On each node, select **Server Mode → Inference engine → vLLM-AMD USB4**, its pulled image and that node's prepared checkpoint. Set **Node role**, the same **Coordinator address** and **Control port**, each node's **Local address**, **Control interface**, and its **USB4 layout file**. Use a persistent local **Runtime cache directory**.
@@ -88,3 +96,7 @@ To reproduce the concurrent-client configuration, set **Concurrent requests → 
 The fixed-input benchmark uses the model's native thinking defaults and T1 / top-p0.95 / top-k20 / min-p0. Each request adds 2,048 tokens and generates 256, across nine history targets through 65,536 with two repeats. Per-request cache counts include any history suffix that the native cache must recompute.
 
 Both Qwen decoding modes also passed an image-only request through the published image. This demonstrates single-image input; the configured 32-image allowance is not a measurement of 32 simultaneous images. Context and image limits remain editable.
+
+For GLM5.3 Flash, select its prepared checkpoint and **Speculative decoding → MTP** with five **Draft tokens**, or **Disabled** for baseline. The measured source recipe uses 131,072 context tokens, two **Concurrent requests**, 16 GiB KV per rank and 2,048 batched tokens. Both modes retain BF16 compute/KV, sparse MLA attention and `glm47` parsers. Image and video input are disabled by this recipe.
+
+Both GLM Flash modes completed actual 130,816-input + 256-output and cold 1,048,320-input + 256-output capacity requests. Cockpit defaults to the tested 1,048,576-token window. Enter 131,072 to reproduce the source speed recipe. Their matched C1 curves use nine history depths through 65,536, two repeats, exactly 2,048 new input tokens and 256 generated tokens, T1/top-p0.95 and the model's default maximum thinking. PP measures useful appended tokens per client TTFT and includes any native cache restoration or recomputed history; it is separate from cold full-history ingestion.
