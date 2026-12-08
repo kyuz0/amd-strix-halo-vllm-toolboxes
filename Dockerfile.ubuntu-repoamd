@@ -340,13 +340,22 @@ RUN chmod 0644 /etc/profile.d/*.sh /opt/max_context_results.json /opt/models.py 
  && printf 'ulimit -S -c 0\n' > /etc/profile.d/90-nocoredump.sh \
  && chmod 0644 /etc/profile.d/90-nocoredump.sh
 
-# Fail-fast: the ViT flash-attn detection MUST reference the aiter kernel location, else
-# vision silently falls back to Torch SDPA and OOMs. Also guards against a stale buildcache
-# layer (this cost us a broken CI image once).
-RUN grep -q "aiter.ops.triton._triton_kernels.flash_attn_triton_amd" \
-      /opt/venv/lib/python3.12/site-packages/vllm/platforms/rocm.py \
-    || { echo "ERROR: vllm/platforms/rocm.py does not detect the aiter ViT kernels."; \
-         echo "       Requires vLLM > v0.26.0."; exit 1; }
+# Fail-fast: vLLM must pick flash-attn for ViT on gfx1x, else vision silently falls back to
+# Torch SDPA and OOMs. Also guards against a stale buildcache layer (this cost us a broken CI
+# image once). Up to vLLM 0.34 the detection named the aiter kernel location; 0.35 (#50449)
+# selects FLASH_ATTN on gfx1x whenever a flash_attn package is importable, which ours is
+# (aiter's Triton flash_attn). Accept either layout, and check the package for the new one.
+RUN /opt/venv/bin/python - <<'PY'
+import importlib.util, pathlib, sys
+src = pathlib.Path("/opt/venv/lib/python3.12/site-packages/vllm/platforms/rocm.py").read_text()
+old = "aiter.ops.triton._triton_kernels.flash_attn_triton_amd" in src
+new = "(on_cdna() or on_gfx1x())" in src and 'find_spec("flash_attn")' in src
+if not (old or new):
+    sys.exit("ERROR: vllm/platforms/rocm.py does not select flash-attn for ViT on gfx1x.")
+if new and importlib.util.find_spec("flash_attn") is None:
+    sys.exit("ERROR: vLLM selects flash-attn for ViT only when flash_attn is importable; it is not.")
+print("ViT flash-attn selection:", "aiter kernel path (vLLM <= 0.34)" if old else "flash_attn package (vLLM >= 0.35)")
+PY
 
 # Triton autotunes kernels on the live GPU during the first serve. The launchers set
 # TRITON_CACHE_DIR to ~/.cache/triton, which is part of the host-shared HOME under Toolbx and
