@@ -81,7 +81,7 @@ On each node, select **Server Mode → Inference engine → vLLM-AMD USB4**, its
 
 The DeepSeek profile defaults to 262,144 context tokens, two **Concurrent requests**, 2 GiB KV cache per rank, and **Speculative decoding → DSpark** with four **Draft tokens**. Context remains editable. Choose **Disabled** for baseline decoding. The API bind address/port apply to the API node; use that address for clients after both nodes are ready. Keep both node launches running.
 
-DeepSeek **Images per request** defaults to 32; set it to 0 for text-only input. Both baseline and DSpark served a single image successfully. The 32-image allowance is configurable and was not exercised as a simultaneous-image capacity test.
+DeepSeek **Images per request** defaults to 128 in Cockpit; set it to 0 for text-only input. Existing explicit saved limits are retained. Both baseline and DSpark served a single image successfully; the configurable allowance is not a measured simultaneous-image capacity. Change the setting on both nodes and restart them to apply it to a running pair.
 
 The tested pair completed actual 262,080-input + 64-output capacity checks in both modes. C1 speed curves covered nine history depths through 65,536 with 2,048 new input and 256 generated tokens; the server's two-request limit is not a C2 capacity measurement. The model owner's larger published context has not been qualified by this recipe.
 
