@@ -6,7 +6,6 @@ on:
     branches: [main]
     paths:
       - Dockerfile.vllm-amd
-      - patches/vllm-amd-launcher-json.patch
       - .github/workflows/build-vllm-amd.yml
 
 permissions:
@@ -30,11 +29,9 @@ jobs:
           context="$RUNNER_TEMP/vllm-amd-context"
           git init "$context"
           git -C "$context" remote add origin https://github.com/charlie12345/vLLM-AMD.git
-          git -C "$context" fetch --depth 1 origin 631bf2a37e61f30b8865b9f3ba1ac933370c8e0d
+          git -C "$context" fetch --depth 1 origin 0374aa7ce7fb6b0b871119da03d72848928713ef
           git -C "$context" checkout --detach FETCH_HEAD
-          test "$(git -C "$context" rev-parse HEAD)" = 631bf2a37e61f30b8865b9f3ba1ac933370c8e0d
-          git -C "$context" apply --unidiff-zero --check "$GITHUB_WORKSPACE/patches/vllm-amd-launcher-json.patch"
-          git -C "$context" apply --unidiff-zero "$GITHUB_WORKSPACE/patches/vllm-amd-launcher-json.patch"
+          test "$(git -C "$context" rev-parse HEAD)" = 0374aa7ce7fb6b0b871119da03d72848928713ef
           cp Dockerfile.vllm-amd "$context/Containerfile.toolbox"
 
       - name: Free compiler space on the disposable runner
@@ -55,7 +52,7 @@ jobs:
         shell: bash
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          image="docker.io/$owner/vllm-therock-gfx1151:usb4-631bf2a-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          image="docker.io/$owner/vllm-therock-gfx1151:usb4-1214-0374aa7-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "reference=$image" >> "$GITHUB_OUTPUT"
 
       - name: Build and publish experimental toolbox
@@ -72,8 +69,10 @@ jobs:
             INSTALL_VLLM_ERNIE=0
           provenance: false
           sbom: false
-          cache-from: type=gha,scope=vllm-amd-631bf2a
-          cache-to: type=gha,scope=vllm-amd-631bf2a,mode=min
+          cache-from: |
+            type=gha,scope=vllm-amd-631bf2a
+            type=gha,scope=vllm-amd-0374aa7
+          cache-to: type=gha,scope=vllm-amd-0374aa7,mode=min
 
       - name: Record pullable image
         shell: bash

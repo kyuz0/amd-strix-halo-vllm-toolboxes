@@ -61,8 +61,8 @@ RUN ROCM_CORE="$("$VENV/bin/python" -c 'import _rocm_sdk_core, os; print(os.path
 FROM runtime-base AS builder
 
 ARG ROCM_INDEX_URL=https://nightly.repo.amd.com/rocm/whl-next/
-ARG VLLM_REPO=https://github.com/vllm-project/vllm.git
-ARG VLLM_REF=6fd5354d2ec7a258e84354bf98b892673476a641
+ARG VLLM_REPO=https://github.com/charlie12345/vllm.git
+ARG VLLM_REF=57b48b4c58c5aaedd2b9071e18ff22c31b178c12
 ARG MAX_JOBS=8
 
 ENV VLLM_TARGET_DEVICE=rocm
@@ -171,6 +171,7 @@ RUN uv pip install --python "$VENV/bin/python" \
 # Top layer (~15 MB): vllm-strix plugin + prebuilt gfx1151 _C*.so
 WORKDIR /opt/vllm-strix
 COPY --from=strix-builder /opt/vllm-strix /opt/vllm-strix
+RUN printf '%s\n' '0374aa7ce7fb6b0b871119da03d72848928713ef' > /opt/provenance/plugin-source.txt
 
 RUN uv pip install --python "$VENV/bin/python" --no-build-isolation --no-deps -e /opt/vllm-strix \
     && echo "/opt/rocm-core/share/amd_smi" > "$VENV/lib/python3.12/site-packages/amdsmi.pth" \
@@ -203,7 +204,7 @@ RUN test -e /opt/rocm-core/lib/libamdhip64.so.7 \
 
 RUN uv pip freeze --python "$VENV/bin/python" > /opt/provenance/runtime-python-freeze.txt \
     && dpkg-query -W > /opt/provenance/runtime-dpkg.txt
-LABEL lab.plugin.revision="631bf2a37e61f30b8865b9f3ba1ac933370c8e0d" \
-      lab.vllm.revision="6fd5354d2ec7a258e84354bf98b892673476a641"
+LABEL lab.plugin.revision="0374aa7ce7fb6b0b871119da03d72848928713ef" \
+      lab.vllm.revision="57b48b4c58c5aaedd2b9071e18ff22c31b178c12"
 EXPOSE 8080
 ENTRYPOINT ["/opt/venv/bin/python", "/opt/vllm-strix/docker/entrypoint.py"]
