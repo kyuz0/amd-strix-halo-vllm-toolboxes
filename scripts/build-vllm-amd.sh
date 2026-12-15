@@ -2,8 +2,8 @@
 # Build on a gfx1151 host; all compilation runs inside the container build.
 set -euo pipefail
 recipe_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-readonly plugin_revision=0374aa7ce7fb6b0b871119da03d72848928713ef
-readonly image=localhost/vllm-amd:0374aa7-vllm57b48b4-rocm103-20261214
+readonly plugin_revision=0d4018f0e64c4de53d3f507740dc098af8cacccb
+readonly image=localhost/vllm-amd:0d4018f-vllme5041c3-rocm103-20261215
 command -v podman >/dev/null
 command -v git >/dev/null
 build_context="$(mktemp -d "${TMPDIR:-/tmp}/vllm-amd-build.XXXXXX")"
