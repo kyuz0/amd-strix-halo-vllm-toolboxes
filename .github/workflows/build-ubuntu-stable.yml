@@ -59,31 +59,8 @@ jobs:
         id: ver
         run: |
           set -euo pipefail
-          # AUTO-DISCOVER the newest gfx1151 torch stack on the multi-arch index — no manual pins.
-          # The 4 torch packages are coupled and publish at slightly different times (e.g. torch
-          # 2.12 can exist before torchaudio 2.12), so we iterate torch versions newest-first and
-          # pick the first with a COMPLETE aligned set present for the same rocm:
-          #   torch + amd-torch-device-gfx1151 + torchvision(0.[minor+15]) + torchaudio.
-          # torchvision/torchaudio/device are then derived from TORCH_VER in the Dockerfile.
-          DEV_LIST=$(curl -fsSL "${ROCM_WHL}amd-torch-device-gfx1151/")
-          TORCH_LIST=$(curl -fsSL "${ROCM_WHL}torch/")
-          TV_LIST=$(curl -fsSL "${ROCM_WHL}torchvision/")
-          TA_LIST=$(curl -fsSL "${ROCM_WHL}torchaudio/")
-          CANDS=$(grep -oE 'amd_torch_device_gfx1151-[0-9][0-9.]*\+rocm[0-9.]+-cp312-cp312-linux' \
-              <<< "$DEV_LIST" \
-            | sed -E 's/^amd_torch_device_gfx1151-//; s/-cp312-cp312-linux$//' | sort -Vr | uniq)
-          TORCH_VER=""; ROCM_VER=""
-          for c in $CANDS; do
-            t="${c%%+*}"; r="${c##*+rocm}"
-            tvm=$(( $(echo "$t" | cut -d. -f2) + 15 )); tv="0.${tvm}.0"
-            grep -q "torch-${t}+rocm${r}-cp312-cp312-linux"        <<< "$TORCH_LIST" || continue
-            grep -q "torchvision-${tv}+rocm${r}-cp312-cp312-linux" <<< "$TV_LIST"    || continue
-            grep -q "torchaudio-${t}+rocm${r}-cp312-cp312-linux"   <<< "$TA_LIST"    || continue
-            TORCH_VER="$t"; ROCM_VER="$r"; break
-          done
-          [ -n "$TORCH_VER" ] || { echo "no complete gfx1151 torch stack found on ${ROCM_WHL}" >&2; exit 1; }
-          echo "Auto-discovered aligned stack: torch ${TORCH_VER}+rocm${ROCM_VER} (torchvision 0.$(( $(echo "$TORCH_VER"|cut -d. -f2)+15 )).0, torchaudio ${TORCH_VER})"
-          # vLLM: manual override, else latest stable release tag (skip rc/dev/a/b).
+          # vLLM first: the torch stack follows the vLLM we build.
+          # Manual override, else latest stable release tag (skip rc/dev/a/b).
           VLLM_REF="${{ github.event.inputs.vllm_ref }}"
           if [ -z "$VLLM_REF" ]; then
             VLLM_REF=$(git ls-remote --tags --refs https://github.com/vllm-project/vllm.git \
@@ -91,14 +68,67 @@ jobs:
               | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
               | sort -V | tail -n1)
           fi
-          if [ -z "$TORCH_VER" ] || [ -z "$ROCM_VER" ] || [ -z "$VLLM_REF" ]; then
-            echo "Failed to resolve: torch='$TORCH_VER' rocm='$ROCM_VER' vllm='$VLLM_REF'" >&2
-            exit 1
+          [ -n "$VLLM_REF" ] || { echo "Failed to resolve the vLLM ref" >&2; exit 1; }
+          # The 4 torch packages are coupled: torch + amd-torch-device-gfx1151 share a version,
+          # torchvision tracks it as 0.(minor+15), and torchaudio stops at 2.11 on AMD's index
+          # (only 2.11.0.x post-releases, rebuilt per ROCm version, follow).
+          DEV_LIST=$(curl -fsSL "${ROCM_WHL}amd-torch-device-gfx1151/")
+          TORCH_LIST=$(curl -fsSL "${ROCM_WHL}torch/")
+          TV_LIST=$(curl -fsSL "${ROCM_WHL}torchvision/")
+          TA_LIST=$(curl -fsSL "${ROCM_WHL}torchaudio/")
+          complete() { # torch rocm torchvision torchaudio: all four present for cp312 Linux?
+            grep -q "amd_torch_device_gfx1151-$1+rocm$2-cp312-cp312-linux" <<< "$DEV_LIST" &&
+            grep -q "torch-$1+rocm$2-cp312-cp312-linux"                    <<< "$TORCH_LIST" &&
+            grep -q "torchvision-$3+rocm$2-cp312-cp312-linux"              <<< "$TV_LIST" &&
+            grep -q "torchaudio-$4+rocm$2-cp312-cp312-linux"               <<< "$TA_LIST"; }
+          TORCH_VER=""; ROCM_VER=""; TV_VER=""; TA_VER=""; SOURCE=""
+          # 1. The stack vLLM itself pins for ROCm (docker/Dockerfile.rocm_base), as for AITER.
+          #    vLLM 0.35 needs torch >= 2.12 (it dropped the older-torch code paths) and pins
+          #    torch 2.13.0 + torchvision 0.28.0 + torchaudio 2.11.0.3, all +rocm10.1.0.
+          PIN=$(curl -fsSL "https://raw.githubusercontent.com/vllm-project/vllm/${VLLM_REF}/docker/Dockerfile.rocm_base" || true)
+          pin() { sed -n "s/^ARG $1=\"\{0,1\}\([^\" ]*\)\"\{0,1\}.*/\1/p" <<< "$PIN" | head -n1; }
+          PT=$(pin TORCH_VERSION); PTV=$(pin TORCHVISION_VERSION); PTA=$(pin TORCHAUDIO_VERSION)
+          if [ -n "$PT" ] && [ -n "$PTV" ] && [ -n "$PTA" ]; then
+            t="${PT%%+*}"; r="${PT##*+rocm}"; tv="${PTV%%+*}"; ta="${PTA%%+*}"
+            if [ "${PTV##*+rocm}" = "$r" ] && [ "${PTA##*+rocm}" = "$r" ] && complete "$t" "$r" "$tv" "$ta"; then
+              TORCH_VER="$t"; ROCM_VER="$r"; TV_VER="$tv"; TA_VER="$ta"; SOURCE="vLLM's ROCm pin"
+            else
+              echo "vLLM pins torch ${PT} / torchvision ${PTV} / torchaudio ${PTA}, not complete for gfx1151 on ${ROCM_WHL}; auto-discovering"
+            fi
+          fi
+          # 2. Otherwise the newest complete stack on the index: torchaudio at torch's version if
+          #    published, else the newest torchaudio built for the same ROCm version.
+          if [ -z "$TORCH_VER" ]; then
+            CANDS=$(grep -oE 'amd_torch_device_gfx1151-[0-9][0-9.]*\+rocm[0-9.]+-cp312-cp312-linux' \
+                <<< "$DEV_LIST" \
+              | sed -E 's/^amd_torch_device_gfx1151-//; s/-cp312-cp312-linux$//' | sort -Vr | uniq)
+            for c in $CANDS; do
+              t="${c%%+*}"; r="${c##*+rocm}"
+              tv="0.$(( $(echo "$t" | cut -d. -f2) + 15 )).0"
+              ta="$t"
+              if ! grep -q "torchaudio-${ta}+rocm${r}-cp312-cp312-linux" <<< "$TA_LIST"; then
+                ta=$(grep -oE "torchaudio-[0-9][0-9.]*\+rocm${r}-cp312-cp312-linux" <<< "$TA_LIST" \
+                  | sed -E 's/^torchaudio-//; s/\+rocm.*$//' | sort -Vr | head -n1)
+              fi
+              [ -n "$ta" ] && complete "$t" "$r" "$tv" "$ta" || continue
+              TORCH_VER="$t"; ROCM_VER="$r"; TV_VER="$tv"; TA_VER="$ta"; SOURCE="auto-discovered"; break
+            done
+          fi
+          [ -n "$TORCH_VER" ] || { echo "no complete gfx1151 torch stack found on ${ROCM_WHL}" >&2; exit 1; }
+          echo "Torch stack (${SOURCE}): torch ${TORCH_VER}, torchvision ${TV_VER}, torchaudio ${TA_VER}, all +rocm${ROCM_VER}"
+          # Say so when the index has a newer gfx1151 torch than the one chosen. The old resolver
+          # sat on torch 2.11 for months without a word after torchaudio stopped at 2.11.
+          NEWEST=$(grep -oE 'amd_torch_device_gfx1151-[0-9][0-9.]*\+rocm[0-9.]+-cp312-cp312-linux' <<< "$DEV_LIST" \
+            | sed -E 's/^amd_torch_device_gfx1151-//; s/\+rocm.*$//' | sort -V | tail -n1)
+          if [ -n "$NEWEST" ] && [ "$(printf '%s\n%s\n' "$NEWEST" "$TORCH_VER" | sort -V | tail -n1)" != "$TORCH_VER" ]; then
+            echo "::warning title=Newer torch on the index::${ROCM_WHL} has gfx1151 torch ${NEWEST}; this build uses ${TORCH_VER} (${SOURCE})."
           fi
           VLLM_SLUG=$(echo "${VLLM_REF#v}" | sed 's/[^A-Za-z0-9._-]/-/g' | cut -c1-24)
           VERSION_TAG="rocm${ROCM_VER}-torch${TORCH_VER}-vllm${VLLM_SLUG}"
           echo "torch_ver=${TORCH_VER}"     >> "$GITHUB_OUTPUT"
           echo "rocm_ver=${ROCM_VER}"       >> "$GITHUB_OUTPUT"
+          echo "torchvision_ver=${TV_VER}"  >> "$GITHUB_OUTPUT"
+          echo "torchaudio_ver=${TA_VER}"   >> "$GITHUB_OUTPUT"
           echo "vllm_ref=${VLLM_REF}"       >> "$GITHUB_OUTPUT"
           echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
           echo "Resolved: ${VERSION_TAG} (torch ${TORCH_VER}+rocm${ROCM_VER}, vLLM ${VLLM_REF})"
@@ -200,6 +230,8 @@ jobs:
             ROCM_WHL=${{ env.ROCM_WHL }}
             TORCH_VERSION=${{ steps.ver.outputs.torch_ver }}
             ROCM_VERSION=${{ steps.ver.outputs.rocm_ver }}
+            TORCHVISION_VERSION=${{ steps.ver.outputs.torchvision_ver }}
+            TORCHAUDIO_VERSION=${{ steps.ver.outputs.torchaudio_ver }}
             VLLM_REF=${{ steps.ver.outputs.vllm_ref }}
           provenance: false
           sbom: false

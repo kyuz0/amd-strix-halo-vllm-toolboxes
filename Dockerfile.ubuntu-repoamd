@@ -58,24 +58,31 @@ RUN python -m pip install --upgrade pip wheel packaging "setuptools<80.0.0" "set
 # Torch stack is PINNED to a verified, mutually-compatible combo (the 4 packages are coupled,
 # and torch must match the vLLM we build) — bump deliberately. rocm-sdk-devel = build SDK.
 # SINGLE SOURCE OF TRUTH = TORCH_VERSION (+ ROCM_VERSION); everything else is ALIGNED to it:
-#   - amd-torch-device-gfx1151 and torchaudio share torch's version exactly
+#   - amd-torch-device-gfx1151 shares torch's version exactly
 #   - torchvision tracks torch as 0.(minor+15)  (torch 2.N -> torchvision 0.(N+15); 2.11 -> 0.26)
+#   - torchaudio shares torch's version up to 2.11. AMD publishes no torchaudio past 2.11, only
+#     2.11.0.x post-releases rebuilt per ROCm version; vLLM's own ROCm image pairs one of them
+#     with a newer torch (vLLM 0.35: torch 2.13.0 + torchaudio 2.11.0.3, both +rocm10.1.0).
 # (pip left to itself picks the NEWEST torchvision, which is built for a newer torch — so we
-# derive it rather than let it float.) A torch bump needs only these two ARGs.
+# derive it rather than let it float.) TORCHVISION_VERSION / TORCHAUDIO_VERSION (bare versions,
+# without +rocm) override the derivation; CI passes the versions vLLM pins.
 ARG ROCM_WHL=https://stable.repo.amd.com/rocm/whl-next/
 ARG TORCH_VERSION=2.11.0
 ARG ROCM_VERSION=10.0.0
+ARG TORCHVISION_VERSION=
+ARG TORCHAUDIO_VERSION=
 ARG AITER_REF=v0.1.30.post2
 RUN set -e; \
     TV_MINOR=$(( $(echo "${TORCH_VERSION}" | cut -d. -f2) + 15 )); \
-    TORCHVISION="0.${TV_MINOR}.0+rocm${ROCM_VERSION}"; \
-    echo "aligned to torch ${TORCH_VERSION}+rocm${ROCM_VERSION} -> torchvision=${TORCHVISION}, torchaudio=${TORCH_VERSION}+rocm${ROCM_VERSION}"; \
+    TORCHVISION="${TORCHVISION_VERSION:-0.${TV_MINOR}.0}+rocm${ROCM_VERSION}"; \
+    TORCHAUDIO="${TORCHAUDIO_VERSION:-${TORCH_VERSION}}+rocm${ROCM_VERSION}"; \
+    echo "aligned to torch ${TORCH_VERSION}+rocm${ROCM_VERSION} -> torchvision=${TORCHVISION}, torchaudio=${TORCHAUDIO}"; \
     python -m pip install --index-url ${ROCM_WHL} --extra-index-url https://pypi.org/simple \
       "torch==${TORCH_VERSION}+rocm${ROCM_VERSION}" \
       "amd-torch-device-gfx1151==${TORCH_VERSION}+rocm${ROCM_VERSION}" \
       "rocm-sdk-devel==${ROCM_VERSION}" "rocm-sdk-device-gfx1151==${ROCM_VERSION}" \
       "torchvision==${TORCHVISION}" \
-      "torchaudio==${TORCH_VERSION}+rocm${ROCM_VERSION}"
+      "torchaudio==${TORCHAUDIO}"
 RUN python -m pip install --upgrade cmake ninja numpy "setuptools-scm>=8" \
       "setuptools<80.0.0" scikit-build-core pybind11 numba scipy einops
 
