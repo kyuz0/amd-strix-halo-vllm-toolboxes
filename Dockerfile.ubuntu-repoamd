@@ -411,10 +411,11 @@ RUN if [ ! -e "$ROCM_PATH/lib/libamdhip64.so" ] && [ ! -L "$ROCM_PATH/lib/libamd
 RUN for command_name in \
       start-vllm start-vllm-cluster run-vllm-bench vllm-cluster-bench find-max-context \
       vllm-collective-report \
-      vllm ray dialog ssh ip pgrep rocm-smi rdma ibv_devices perfquery ping iperf3 lspci \
+      vllm ray dialog ssh ip pgrep rdma ibv_devices perfquery ping iperf3 lspci \
       hipcc hipconfig g++ make; do \
       command -v "$command_name" >/dev/null || { echo "ERROR: missing runtime command: $command_name" >&2; exit 1; }; \
     done \
+ && { command -v amd-smi >/dev/null || command -v rocm-smi >/dev/null || { echo "ERROR: missing runtime command: amd-smi (ROCm >= 10.1) or rocm-smi" >&2; exit 1; }; } \
  && test -x "$ROCM_PATH/lib/llvm/bin/amdgpu-arch" \
  && test -d "$HIP_DEVICE_LIB_PATH" \
  && test -f "$ROCM_DEVEL_PATH/include/thrust/complex.h" \

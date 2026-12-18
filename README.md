@@ -168,7 +168,7 @@ distrobox create -n vllm-therock-gfx1151 \
 distrobox enter vllm-therock-gfx1151
 ```
 
-> **Verification:** Run `rocm-smi` to check GPU status. It should print your GPU name (for example, `Radeon 8060S Graphics`). If it reports `get_name, Failed to load a library` or no device, check the [central Strix Halo setup guide](https://strix-halo-toolboxes.com/).
+> **Verification:** Run `amd-smi static --asic` to check GPU status (images on ROCm 10.0 and older also have `rocm-smi`; ROCm 10.1 no longer ships it). It should print your GPU name (for example, `AMD Radeon 8060S Graphics`). If it reports `get_name, Failed to load a library` or no device, check the [central Strix Halo setup guide](https://strix-halo-toolboxes.com/).
 
 ### Serving a Model (Easiest Way)
 
