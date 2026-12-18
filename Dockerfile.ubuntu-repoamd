@@ -87,7 +87,16 @@ RUN python -m pip install --upgrade cmake ninja numpy "setuptools-scm>=8" \
       "setuptools<80.0.0" scikit-build-core pybind11 numba scipy einops
 
 # amdsmi ships in the rocm-sdk but isn't importable — install + patch APU VRAM-carveout bug.
-RUN ROOT=$(rocm-sdk path --root) && python -m pip install "${ROOT}/share/amd_smi"
+# ROCm 10.1 ships share/amd_smi without setup.py/pyproject.toml (and without the bundled
+# libamd_smi_python.so its wrapper expects); AMD publishes the same package as a self-contained
+# wheel on PyPI instead, whose major version matches the SDK's libamd_smi.so.<major>.
+ARG AMDSMI_VERSION=27.2.0
+RUN ROOT=$(rocm-sdk path --root) && \
+    if [ -f "${ROOT}/share/amd_smi/pyproject.toml" ] || [ -f "${ROOT}/share/amd_smi/setup.py" ]; then \
+      python -m pip install "${ROOT}/share/amd_smi"; \
+    else \
+      python -m pip install --no-deps "amdsmi==${AMDSMI_VERSION}"; \
+    fi
 COPY scripts/patch_amdsmi.py /opt/patch_amdsmi.py
 RUN python /opt/patch_amdsmi.py
 
