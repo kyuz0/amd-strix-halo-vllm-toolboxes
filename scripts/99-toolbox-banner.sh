@@ -28,7 +28,10 @@ oem_info() {
 
 gpu_name() {
   local name=""
-  if command -v rocm-smi >/dev/null 2>&1; then
+  if command -v amd-smi >/dev/null 2>&1; then
+    name=$(amd-smi static --asic --csv 2>/dev/null | awk -F, 'NR==2{print $2}')
+  fi
+  if [[ -z "$name" ]] && command -v rocm-smi >/dev/null 2>&1; then
     name=$(rocm-smi --showproductname --csv 2>/dev/null | tail -n1 | cut -d, -f2)
     [[ -z "$name" ]] && name=$(rocm-smi --showproductname 2>/dev/null | grep -m1 -E 'Product Name|Card series' | sed 's/.*: //')
   fi

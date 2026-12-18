@@ -58,29 +58,45 @@ RUN python -m pip install --upgrade pip wheel packaging "setuptools<80.0.0" "set
 # Torch stack is PINNED to a verified, mutually-compatible combo (the 4 packages are coupled,
 # and torch must match the vLLM we build) — bump deliberately. rocm-sdk-devel = build SDK.
 # SINGLE SOURCE OF TRUTH = TORCH_VERSION (+ ROCM_VERSION); everything else is ALIGNED to it:
-#   - amd-torch-device-gfx1151 and torchaudio share torch's version exactly
+#   - amd-torch-device-gfx1151 shares torch's version exactly
 #   - torchvision tracks torch as 0.(minor+15)  (torch 2.N -> torchvision 0.(N+15); 2.11 -> 0.26)
+#   - torchaudio shares torch's version up to 2.11. AMD publishes no torchaudio past 2.11, only
+#     2.11.0.x post-releases rebuilt per ROCm version; vLLM's own ROCm image pairs one of them
+#     with a newer torch (vLLM 0.35: torch 2.13.0 + torchaudio 2.11.0.3, both +rocm10.1.0).
 # (pip left to itself picks the NEWEST torchvision, which is built for a newer torch — so we
-# derive it rather than let it float.) A torch bump needs only these two ARGs.
+# derive it rather than let it float.) TORCHVISION_VERSION / TORCHAUDIO_VERSION (bare versions,
+# without +rocm) override the derivation; CI passes the versions vLLM pins.
 ARG ROCM_WHL=https://stable.repo.amd.com/rocm/whl-next/
 ARG TORCH_VERSION=2.11.0
 ARG ROCM_VERSION=10.0.0
+ARG TORCHVISION_VERSION=
+ARG TORCHAUDIO_VERSION=
 ARG AITER_REF=v0.1.30.post2
 RUN set -e; \
     TV_MINOR=$(( $(echo "${TORCH_VERSION}" | cut -d. -f2) + 15 )); \
-    TORCHVISION="0.${TV_MINOR}.0+rocm${ROCM_VERSION}"; \
-    echo "aligned to torch ${TORCH_VERSION}+rocm${ROCM_VERSION} -> torchvision=${TORCHVISION}, torchaudio=${TORCH_VERSION}+rocm${ROCM_VERSION}"; \
+    TORCHVISION="${TORCHVISION_VERSION:-0.${TV_MINOR}.0}+rocm${ROCM_VERSION}"; \
+    TORCHAUDIO="${TORCHAUDIO_VERSION:-${TORCH_VERSION}}+rocm${ROCM_VERSION}"; \
+    echo "aligned to torch ${TORCH_VERSION}+rocm${ROCM_VERSION} -> torchvision=${TORCHVISION}, torchaudio=${TORCHAUDIO}"; \
     python -m pip install --index-url ${ROCM_WHL} --extra-index-url https://pypi.org/simple \
       "torch==${TORCH_VERSION}+rocm${ROCM_VERSION}" \
       "amd-torch-device-gfx1151==${TORCH_VERSION}+rocm${ROCM_VERSION}" \
       "rocm-sdk-devel==${ROCM_VERSION}" "rocm-sdk-device-gfx1151==${ROCM_VERSION}" \
       "torchvision==${TORCHVISION}" \
-      "torchaudio==${TORCH_VERSION}+rocm${ROCM_VERSION}"
+      "torchaudio==${TORCHAUDIO}"
 RUN python -m pip install --upgrade cmake ninja numpy "setuptools-scm>=8" \
       "setuptools<80.0.0" scikit-build-core pybind11 numba scipy einops
 
 # amdsmi ships in the rocm-sdk but isn't importable — install + patch APU VRAM-carveout bug.
-RUN ROOT=$(rocm-sdk path --root) && python -m pip install "${ROOT}/share/amd_smi"
+# ROCm 10.1 ships share/amd_smi without setup.py/pyproject.toml (and without the bundled
+# libamd_smi_python.so its wrapper expects); AMD publishes the same package as a self-contained
+# wheel on PyPI instead, whose major version matches the SDK's libamd_smi.so.<major>.
+ARG AMDSMI_VERSION=27.2.0
+RUN ROOT=$(rocm-sdk path --root) && \
+    if [ -f "${ROOT}/share/amd_smi/pyproject.toml" ] || [ -f "${ROOT}/share/amd_smi/setup.py" ]; then \
+      python -m pip install "${ROOT}/share/amd_smi"; \
+    else \
+      python -m pip install --no-deps "amdsmi==${AMDSMI_VERSION}"; \
+    fi
 COPY scripts/patch_amdsmi.py /opt/patch_amdsmi.py
 RUN python /opt/patch_amdsmi.py
 
@@ -395,10 +411,11 @@ RUN if [ ! -e "$ROCM_PATH/lib/libamdhip64.so" ] && [ ! -L "$ROCM_PATH/lib/libamd
 RUN for command_name in \
       start-vllm start-vllm-cluster run-vllm-bench vllm-cluster-bench find-max-context \
       vllm-collective-report \
-      vllm ray dialog ssh ip pgrep rocm-smi rdma ibv_devices perfquery ping iperf3 lspci \
+      vllm ray dialog ssh ip pgrep rdma ibv_devices perfquery ping iperf3 lspci \
       hipcc hipconfig g++ make; do \
       command -v "$command_name" >/dev/null || { echo "ERROR: missing runtime command: $command_name" >&2; exit 1; }; \
     done \
+ && { command -v amd-smi >/dev/null || command -v rocm-smi >/dev/null || { echo "ERROR: missing runtime command: amd-smi (ROCm >= 10.1) or rocm-smi" >&2; exit 1; }; } \
  && test -x "$ROCM_PATH/lib/llvm/bin/amdgpu-arch" \
  && test -d "$HIP_DEVICE_LIB_PATH" \
  && test -f "$ROCM_DEVEL_PATH/include/thrust/complex.h" \
