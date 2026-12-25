@@ -34,10 +34,14 @@ import torch
 
 from vllm.platforms import current_platform
 
-from .ScaledMMLinearKernel import (
-    FP8ScaledMMLinearKernel,
-    FP8ScaledMMLinearLayerConfig,
-)
+try:  # vLLM >= 0.36: kernels/linear/fp8/, with the ScaledMM names dropped
+    from .base import Fp8LinearKernel as FP8ScaledMMLinearKernel
+    from .base import Fp8LinearLayerConfig as FP8ScaledMMLinearLayerConfig
+except ImportError:  # vLLM <= 0.35: kernels/linear/scaled_mm/
+    from .ScaledMMLinearKernel import (
+        FP8ScaledMMLinearKernel,
+        FP8ScaledMMLinearLayerConfig,
+    )
 
 _ENABLED = os.environ.get("VLLM_STRIX_FP8_TRITON") == "1"
 _DEFAULT_KERNELS_DIR = os.path.join(sys.prefix, "share", "strix-fp8")

@@ -12,18 +12,27 @@ from pathlib import Path
 # never ran.
 #
 # This registers StrixFP8HybridScaledMMLinearKernel (gfx1x_fp8_hybrid.py, copied
-# into vllm/model_executor/kernels/linear/scaled_mm/ by the Dockerfile) at the
-# head of the ROCm FP8 kernel list. It only does so when VLLM_STRIX_FP8_TRITON=1
-# is set at serve time, so the default path stays upstream.
+# by the Dockerfile into vllm/model_executor/kernels/linear/fp8/, or scaled_mm/
+# before vLLM 0.36) at the head of the ROCm FP8 kernel list. It only does so when
+# VLLM_STRIX_FP8_TRITON=1 is set at serve time, so the default path stays upstream.
 #
 # Run from the vLLM source root. No-ops if already applied; fails the build if
 # the anchor is gone so an inert integration cannot ship silently.
 
 MARKER = "# PATCHED: gfx1x Strix FP8 hybrid kernel"
-REGISTRATION = f'''
+LINEAR = Path("vllm/model_executor/kernels/linear")
+
+
+def kernel_dir() -> str:
+    """vLLM 0.36 split scaled_mm/ into fp8/ and int8/; older releases keep scaled_mm/."""
+    return "fp8" if (LINEAR / "fp8").is_dir() else "scaled_mm"
+
+
+def registration(kdir: str) -> str:
+    return f'''
 
 {MARKER} (opt-in: VLLM_STRIX_FP8_TRITON=1)
-from vllm.model_executor.kernels.linear.scaled_mm.gfx1x_fp8_hybrid import (  # noqa: E402
+from vllm.model_executor.kernels.linear.{kdir}.gfx1x_fp8_hybrid import (  # noqa: E402
     register as _register_strix_fp8_hybrid,
 )
 
@@ -33,7 +42,8 @@ _register_strix_fp8_hybrid()
 
 def patch_fp8():
     print("Registering the Strix Halo FP8 hybrid kernel (opt-in via VLLM_STRIX_FP8_TRITON)...")
-    kernel = Path("vllm/model_executor/kernels/linear/scaled_mm/gfx1x_fp8_hybrid.py")
+    kdir = kernel_dir()
+    kernel = LINEAR / kdir / "gfx1x_fp8_hybrid.py"
     if not kernel.exists():
         sys.exit(f"ERROR: {kernel} missing; copy scripts/gfx1x_fp8_hybrid.py first.")
     p = Path("vllm/model_executor/kernels/linear/__init__.py")
@@ -43,7 +53,7 @@ def patch_fp8():
         return
     if "_POSSIBLE_FP8_KERNELS" not in txt:
         sys.exit(f"ERROR: _POSSIBLE_FP8_KERNELS not found in {p}; vLLM layout changed.")
-    p.write_text(txt.rstrip("\n") + "\n" + REGISTRATION)
+    p.write_text(txt.rstrip("\n") + "\n" + registration(kdir))
     print(f" -> FP8 patch: registration appended to {p}")
 
 
