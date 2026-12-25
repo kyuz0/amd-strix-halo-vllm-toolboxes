@@ -94,8 +94,13 @@ def patch_ray_executor_aiter_env(p_ray_executor):
     aiter_refresh = "rocm_aiter_ops.refresh_env_variables()"
     w8a8_refresh = "refresh_gfx1x_w8a8_env()"
     if w8a8_refresh not in txt:
+        kdir = (
+            "fp8"
+            if Path("vllm/model_executor/kernels/linear/fp8").is_dir()
+            else "scaled_mm"
+        )
         w8a8_block = (
-            "            from vllm.model_executor.kernels.linear.scaled_mm.triton "
+            f"            from vllm.model_executor.kernels.linear.{kdir}.triton "
             "import (\n"
             "                refresh_gfx1x_w8a8_env,\n"
             "            )\n"

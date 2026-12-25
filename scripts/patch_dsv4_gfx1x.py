@@ -289,9 +289,19 @@ def patch_cached_bf16_w8a8_linear(path: Path) -> bool:
         "import os\n\nimport torch\n",
         "cached-BF16 environment import",
     )
+    # The policy goes before the file's first class: the int8 kernel up to vLLM 0.35
+    # (scaled_mm/triton.py), the per-tensor FP8 kernel from 0.36 (fp8/triton.py).
+    first_class = next(
+        (
+            name
+            for name in ("TritonInt8ScaledMMLinearKernel", "TritonFp8LinearKernel")
+            if f"\n\n\nclass {name}" in source
+        ),
+        "TritonInt8ScaledMMLinearKernel",
+    )
     source = _replace_once(
         source,
-        "\n\n\nclass TritonInt8ScaledMMLinearKernel",
+        f"\n\n\nclass {first_class}",
         "\n\n\n"
         "def _on_gfx1x() -> bool:\n"
         "    if not current_platform.is_rocm():\n"
@@ -312,7 +322,7 @@ def patch_cached_bf16_w8a8_linear(path: Path) -> bool:
         "        and os.environ.get(\"VLLM_GFX1X_W8A8_BF16_DIRECT\") == \"1\"\n"
         "    )\n\n\n"
         "refresh_gfx1x_w8a8_env()\n\n\n"
-        "class TritonInt8ScaledMMLinearKernel",
+        f"class {first_class}",
         "cached-BF16 environment policy",
     )
     source = _replace_once(
@@ -391,6 +401,12 @@ def patch_cached_bf16_w8a8_linear(path: Path) -> bool:
     return True
 
 
+def linear_kernel_dir(root: Path = Path(".")) -> Path:
+    """kernels/linear/fp8 from vLLM 0.36 (scaled_mm/ was split), scaled_mm before."""
+    linear = root / "vllm/model_executor/kernels/linear"
+    return linear / "fp8" if (linear / "fp8").is_dir() else linear / "scaled_mm"
+
+
 def patch_dsv4_gfx1x(root: Path = Path(".")) -> list[Path]:
     """Apply all gfx1x DeepSeek V4 patches below *root*."""
     targets = (
@@ -408,8 +424,8 @@ def patch_dsv4_gfx1x(root: Path = Path(".")) -> list[Path]:
             patch_block_scaled_fp8_linear,
         ),
         (
-            root
-            / "vllm/model_executor/kernels/linear/scaled_mm/triton.py",
+            # vLLM 0.36 moved the block-FP8 Triton kernel from scaled_mm/ to fp8/.
+            linear_kernel_dir(root) / "triton.py",
             patch_cached_bf16_w8a8_linear,
         ),
     )
